@@ -10,8 +10,21 @@
 
 ブラウザだけで動く静的サイトです（サーバーやAIのAPIは使いません）。
 
-## データの出典
-- © OpenStreetMap contributors（ODbL）
-- 警察庁「交通事故統計情報のオープンデータ」
-- 国土交通省「令和3年度 全国道路・街路交通情勢調査（道路交通センサス）一般交通量調査」
-- 国土地理院 地理院タイル・住所検索API・逆ジオコーダ
+## ライセンス
+
+このリポジトリのソースコード（HTML・CSS・JavaScript・スクリプト）は **GNU Affero General Public License v3.0（AGPL-3.0）** です。全文は [LICENSE](LICENSE) を見てください。改変したものをWebで公開・運用する場合は、そのソースコードを利用者に公開する必要があります。
+
+`data/` の中のデータと、アプリが実行時に取得するデータは AGPL の対象外で、それぞれの提供元の条件に従います。
+
+## データのライセンスと出典
+
+| データ | 置き場所 | 条件 | 出典表記 |
+|---|---|---|---|
+| 交通事故（2023〜2025年） | `data/acc/`（約10km四方の区画に分けて加工） | 警察庁ウェブサイト利用規約（公共データ利用規約 第1.0版 PDL1.0） | 「交通事故統計情報のオープンデータ」（警察庁）（https://www.npa.go.jp/publications/statistics/koutsuu/opendata/index_opendata.html）を加工して作成 |
+| 道幅・歩道幅・車線数・交通量 | `data/census/`（路線・市区町村ごとの中央値に加工） | 国土交通省ウェブサイトの著作権について（PDL1.0） | 「令和3年度 全国道路・街路交通情勢調査 一般交通量調査」（国土交通省）（https://www.mlit.go.jp/road/census/r3/index.html）を加工して作成 |
+| 道路網・信号・施設 | リポジトリには含まない（実行時に Overpass API から取得） | Open Database License（ODbL） | © OpenStreetMap contributors |
+| 施設名検索 | 実行時に Photon（komoot）から取得 | OpenStreetMapのデータ（ODbL）。公開サーバーは節度ある利用が前提 | © OpenStreetMap contributors |
+| 背景地図・住所検索・逆ジオコーディング | 実行時に国土地理院から取得 | 国土地理院コンテンツ利用規約 | 地理院タイル／国土地理院 |
+
+加工したデータは、国が作成したものではありません。
+

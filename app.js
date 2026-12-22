@@ -111,7 +111,7 @@ function bestBy(targetMin) { const dep = toMin(S.dep); for (const l of LAMS) { c
 const map = L.map('map', {zoomControl: false, zoomSnap: .25, zoomDelta: .5, minZoom: 5, maxZoom: 19}).setView([35.12, 138.87], 14);
 L.tileLayer('https://cyberjapandata.gsi.go.jp/xyz/pale/{z}/{x}/{y}.png', {maxNativeZoom: 18, maxZoom: 19, attribution: '<a href="https://maps.gsi.go.jp/development/ichiran.html" target="_blank" rel="noopener">地理院タイル</a>'}).addTo(map);
 map.attributionControl.setPrefix(false);
-map.attributionControl.addAttribution('道路: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>｜事故: 警察庁 交通事故統計オープンデータ｜道幅: 国交省 道路交通センサス');
+map.attributionControl.addAttribution('道路: © <a href="https://www.openstreetmap.org/copyright" target="_blank" rel="noopener">OpenStreetMap contributors</a>｜事故: 警察庁「交通事故統計情報のオープンデータ」を加工｜道幅: 国交省「道路交通センサス」を加工｜<a href="https://github.com/maki235719/anshin-route" target="_blank" rel="noopener">ソースコード（AGPL-3.0）</a>');
 const rend = L.canvas({padding: .5});
 const routeG = L.layerGroup().addTo(map), pinG = L.layerGroup().addTo(map), hazG = L.layerGroup().addTo(map), areaG = L.layerGroup().addTo(map);
 const pinSvg = c => '<svg width="34" height="44" viewBox="0 0 34 44" aria-hidden="true"><path d="M17 2C9 2 3 8 3 16c0 11 14 25 14 25s14-14 14-25C31 8 25 2 17 2z" fill="' + c + '" stroke="#fff" stroke-width="3"/><circle cx="17" cy="16" r="5.5" fill="#fff"/></svg>';
@@ -163,16 +163,29 @@ function boxFor(a, b) {
 }
 const inside = (b, p, m) => p.la > b.s + m && p.la < b.n - m && p.lo > b.w + m * 1.2 && p.lo < b.e - m * 1.2;
 let loadMsg = [];
+let LS = null, tick = null;
+function progress() {
+  if (!LS) return {p: 0, eta: null};
+  const el = (Date.now() - LS.t0) / 1000;
+  if (LS.phase === 'osm') { const f = Math.min(.95, el / LS.osmEst); return {p: f * .55, eta: Math.max(2, LS.osmEst - el) + 1 + LS.flowEst}; }
+  if (LS.phase === 'build') return {p: .6, eta: LS.flowEst + 1};
+  if (LS.phase === 'flow') { const fe = (Date.now() - LS.ft0) / 1000, fp = Math.max(.02, LS.fp || 0); const rest = fp > .08 ? fe / fp * (1 - fp) : LS.flowEst * (1 - fp); return {p: .62 + .38 * fp, eta: rest + .5}; }
+  return {p: 1, eta: 0};
+}
+function etaText(sec) { if (sec == null) return ''; if (sec > 75) return 'あと1分以上かかりそうです'; if (sec < 4) return 'まもなく出ます'; return 'あと約' + (sec < 15 ? Math.ceil(sec / 5) * 5 : Math.round(sec / 10) * 10) + '秒'; }
 function setLoad(i, text) { loadMsg[i] = text; if (S.screen === 'loading') render(); }
 async function ensureData() {
   if (G && loadedBox && inside(loadedBox, S.start, .002) && inside(loadedBox, S.dest, .002)) return true;
   const d = hav(S.start, S.dest);
   if (d > 20000) { S.error = '出発地と目的地が' + (d / 1000).toFixed(0) + 'km離れています。徒歩・自転車向けのため、20km以内で選んでください。'; return false; }
   const box = boxFor(S.start, S.dest);
+  const area = (box.n - box.s) * 110.54 * (box.e - box.w) * 111.32 * Math.cos(box.s * Math.PI / 180);
+  LS = {t0: Date.now(), phase: 'osm', osmEst: Math.min(60, Math.max(6, 4 + area * .9)), flowEst: Math.min(40, 1.5 + area * .35)};
+  clearInterval(tick); tick = setInterval(() => { if (S.screen === 'loading') render(); else { clearInterval(tick); tick = null; } }, 1000);
   S.screen = 'loading'; loadMsg = ['道路データを取得しています（OpenStreetMap）', '', '', '']; render();
   try {
     const [osm, acc, r1, r2] = await Promise.all([
-      Engine.overpass(box).then(x => { setLoad(0, '道路データを取得しました'); return x; }),
+      Engine.overpass(box).then(x => { LS.phase = 'build'; setLoad(0, '道路データを取得しました'); return x; }),
       Engine.accidents(box).then(x => { setLoad(1, '事故データ ' + x.length.toLocaleString() + '件を読み込みました'); return x; }),
       Engine.reverse(S.start.la, S.start.lo), Engine.reverse(S.dest.la, S.dest.lo)]);
     const munis = [...new Set([r1, r2].filter(Boolean).map(r => r.muniCd))];
@@ -182,8 +195,10 @@ async function ensureData() {
     osm.bbox = box;
     const g = Engine.build(osm, acc, cen, munis, t => setLoad(2, t));
     if (!g.EDGES.length) throw new Error('この範囲に道路データがありません');
+    LS.phase = 'flow'; LS.ft0 = Date.now(); LS.fp = 0; LS.flowEst = Math.min(40, 1 + g.LM.length * .12);
     setLoad(3, '人通りを推定しています（主な場所' + g.LM.length + 'か所の間の経路）');
-    await Engine.flow(g, (slot, i, n) => setLoad(3, '人通りを推定しています（' + slot + ' ' + i + '/' + n + '）'));
+    await Engine.flow(g, (slot, i, n) => { LS.fp = slot === '昼' ? .7 * i / n : .7 + .3 * i / n; setLoad(3, '人通りを推定しています（' + slot + '）'); });
+    LS.phase = 'done';
     G = g; NODES = g.NODES; EDGES = g.EDGES; HOT = g.HOT; loadedBox = box;
     areaG.clearLayers(); L.rectangle([[box.s, box.w], [box.n, box.e]], {color: '#0F766E', weight: 1, opacity: .4, fill: false, dashArray: '4 6', interactive: false}).addTo(areaG);
     drawHaz(); S.error = null; return true;
@@ -226,7 +241,7 @@ function render() {
   const navi = S.screen === 'navi'; $('top').hidden = navi; $('step').hidden = !navi;
   sheet.classList.remove('min');
   let h = '';
-  if (S.screen === 'loading') h = '<h2>ルートを準備しています</h2><div class="loadsteps">' + loadMsg.filter(Boolean).map((t, i, a) => '<div' + (i === a.length - 1 ? ' class="on"' : '') + '>' + esc(t) + '</div>').join('') + '</div><div class="sub" style="font-size:12px">初めての場所では、道路データの取得に数十秒かかることがあります。</div>';
+  if (S.screen === 'loading') { const pr = progress(); h = '<h2>ルートを準備しています</h2><div class="prog" role="progressbar" aria-valuemin="0" aria-valuemax="100" aria-valuenow="' + Math.round(pr.p * 100) + '" aria-label="ルート検索の進み具合"><u style="width:' + Math.round(pr.p * 100) + '%"></u></div><div class="eta">' + etaText(pr.eta) + '</div><div class="loadsteps">' + loadMsg.filter(Boolean).map((t, i, a) => '<div' + (i === a.length - 1 ? ' class="on"' : '') + '>' + esc(t) + '</div>').join('') + '</div><div class="sub" style="font-size:12px">時間は目安です。道路データを取るサイトが混んでいると、長くかかることがあります。</div>'; }
   if (S.screen === 'place') {
     h = (S.dest ? '<h2>' + esc(S.dest.name) + '</h2><div class="sub">' + modeL() + '・' + depL() + '出発</div>' : '<h2>どこへ行きますか？</h2><div class="sub">上で住所や施設名を検索するか、地図をタップしてください。</div>')
       + (S.error ? '<div class="warnbox">' + esc(S.error) + '</div>' : '') + (S.hereMsg ? '<div class="sub">' + esc(S.hereMsg) + '</div>' : '') + whereRows()
@@ -409,6 +424,7 @@ function openData() {
     + '<tr><th scope="row" style="font-weight:500">車との距離</th><td>歩道の幅、車道から車線分を引いた余白、交通量から計算。制限速度は使っていません</td></tr>'
     + '<tr><th scope="row" style="font-weight:500">人通り</th><td>駅・学校・店などどうしを結ぶ上位の経路が、それぞれの道を何本通るかから推定。夜は駅・店・病院だけで数え直し</td></tr>'
     + '<tr><th scope="row" style="font-weight:500">街灯</th><td>OSMの登録がほぼないため、道の種類から推定</td></tr>'
+    + '<tr><th scope="row" style="font-weight:500">ソースコード</th><td><a href="https://github.com/maki235719/anshin-route" target="_blank" rel="noopener">GitHub</a>で公開（AGPL-3.0）</td></tr>'
     + '</tbody></table><div class="panel"><h3>この試作でわかること・わからないこと</h3><ul><li>わかる：実際の道の上で、事故・歩道・車との距離などを重みづけすると、最短とは違う安全寄りのルートが出せるか</li><li>わからない：人通りや街灯の本当の量。市町村道の歩道と幅（センサスにない）</li><li>出発地と目的地は20km以内にしてください</li></ul></div>');
 }
 function openSpot(h) {
@@ -420,6 +436,22 @@ function openSpot(h) {
   if (h.night) f.push('夜の事故が' + h.night + '件あります'); if (h.dead) f.push('亡くなった方が出た事故が' + h.dead + '件あります'); if (h.sepnone) f.push('歩道と車道の区分がない場所での事故が' + h.sepnone + '件あります');
   openModal('事故の多い交差点', '<span class="badge">事故の多い交差点</span><h1>' + esc(h.name) + '</h1><p class="sub">' + (h.named ? '交差点名はOpenStreetMapの信号の名前です。' : '近くの道の名前で表しています。') + '</p><div class="panel"><h3>データからわかること</h3><ul>' + f.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div><table><tbody><tr><th scope="row" style="width:34%;font-weight:500">事故の種類</th><td>' + esc(types) + '</td></tr><tr><th scope="row" style="font-weight:500">年ごと</th><td>' + esc(yrs) + '</td></tr></tbody></table><div class="panel"><h3>データの出どころ</h3><p class="sub">警察庁 交通事故統計オープンデータ（2023〜2025年）。交差点から30m以内の交差点事故を、この交差点の件数として数えています。物損事故は含みません。</p></div>');
 }
+const LOCKEY = 'anshin-loc-asked';
+const DENIED_HELP = '<div class="panel"><h3>位置情報を許可する方法（iPhone）</h3><ul><li>Safari：アドレスバー左の「ぁあ」→「Webサイトの設定」→「位置情報」を「許可」または「確認」にする</li><li>それでも出ないとき：「設定」→「プライバシーとセキュリティ」→「位置情報サービス」→「Safariのサイト」を「使用中のみ」にする</li><li>Chromeを使っているとき：「設定」→「Chrome」→「位置情報」を「使用中のみ」にする</li></ul><p class="sub">許可したら、ページを開き直してください。</p></div>';
+function askLocation(denied) {
+  openModal('現在地の利用', '<h1>現在地を出発地に使います</h1><p>いまいる場所から、いちばん安全なルートを出すために使います。現在地の座標は、周りの道路データや住所を取るために、地図データのサイト（OpenStreetMap、国土地理院）に送られます。このアプリが保存することはありません。</p>' + (denied ? '<div class="warnbox">位置情報が許可されていないため、現在地を取得できませんでした。</div>' + DENIED_HELP : '<button class="btn" id="locYes">現在地を使う</button>') + '<button class="btn2" id="locNo">' + (denied ? '閉じる' : 'あとで（住所で入れる）') + '</button>');
+  const y = $('locYes'); if (y) y.onclick = () => { try { localStorage.setItem(LOCKEY, '1'); } catch (e) {} $('mclose').click(); useHere(false); };
+  $('locNo').onclick = () => { try { localStorage.setItem(LOCKEY, '1'); } catch (e) {} $('mclose').click(); };
+}
+async function initLocation() {
+  if (!navigator.geolocation) return;
+  let state = 'prompt';
+  try { if (navigator.permissions) state = (await navigator.permissions.query({name: 'geolocation'})).state; } catch (e) {}
+  if (state === 'granted') { useHere(true); return; }
+  let asked = null; try { asked = localStorage.getItem(LOCKEY); } catch (e) {}
+  if (state === 'denied') { if (!asked) askLocation(true); return; }
+  askLocation(false);
+}
 function useHere(auto) {
   if (!navigator.geolocation) return;
   if (!auto) { S.error = null; S.hereMsg = '現在地を取得しています…'; render(); }
@@ -428,8 +460,8 @@ function useHere(auto) {
     if (S.dest && hav(S.start, S.dest) > 20000) S.dest = null;
     if (S.screen === 'route' || S.screen === 'goal') { go('route'); return; }
     if (S.screen === 'place') { render(); fitLL([S.start, S.dest].filter(Boolean).map(p => [p.la, p.lo])); }
-  }, () => { S.hereMsg = null; if (!auto) { S.error = '現在地を取得できませんでした。ブラウザの位置情報の許可を確かめてください。'; } render(); }, {enableHighAccuracy: true, timeout: 12000, maximumAge: 60000});
+  }, err => { S.hereMsg = null; if (!auto) { if (err && err.code === 1) askLocation(true); else S.error = '現在地を取得できませんでした。電波のよい場所でもう一度試すか、住所で入れてください。'; } render(); }, {enableHighAccuracy: true, timeout: 12000, maximumAge: 60000});
 }
-render(); fitLL([[S.start.la, S.start.lo], [S.dest.la, S.dest.lo]]); useHere(true);
+render(); fitLL([[S.start.la, S.start.lo], [S.dest.la, S.dest.lo]]); initLocation();
 window.__anshin = {S, route, buildSteps, get G() { return G; }, computeRoute, cache};
 }
