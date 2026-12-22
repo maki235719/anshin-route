@@ -47,6 +47,12 @@ const Engine = (() => {
     return (d || []).slice(0, 15).map(f => ({name: f.properties.title, la: f.geometry.coordinates[1], lo: f.geometry.coordinates[0]}));
   }
 
+  // 施設名・地名（Photon / OpenStreetMap）
+  async function places(q, near) {
+    const u = 'https://photon.komoot.io/api/?limit=8&q=' + encodeURIComponent(q) + (near ? '&lat=' + near.la + '&lon=' + near.lo : '') + '&bbox=122,20,154,46';
+    const d = await fetchJSON(u);
+    return (d.features || []).map(f => { const p = f.properties; const sub = [p.state, p.city || p.county, p.district || p.locality].filter(Boolean).join(' '); return {name: p.name || [p.city, p.street].filter(Boolean).join(' '), sub, la: f.geometry.coordinates[1], lo: f.geometry.coordinates[0]}; }).filter(p => p.name);
+  }
   function build(osm, acc, cen, munis, onStep) {
     const la0 = (osm.bbox.s + osm.bbox.n) / 2, lo0 = (osm.bbox.w + osm.bbox.e) / 2;
     const KX = 111320 * Math.cos(la0 * Math.PI / 180), KY = 110540;
@@ -222,5 +228,5 @@ const Engine = (() => {
     push(h, x) { h.push(x); let i = h.length - 1; while (i > 0) { const p = (i - 1) >> 1; if (h[p][0] <= h[i][0]) break; [h[p], h[i]] = [h[i], h[p]]; i = p; } },
     pop(h) { const top = h[0], last = h.pop(); if (h.length) { h[0] = last; let i = 0; for (;;) { const l = 2 * i + 1, r = l + 1; let m = i; if (l < h.length && h[l][0] < h[m][0]) m = l; if (r < h.length && h[r][0] < h[m][0]) m = r; if (m === i) break; [h[m], h[i]] = [h[i], h[m]]; i = m; } } return top; }
   };
-  return {overpass, accidents, reverse, census, geocode, build, flow, Heap, mesh2};
+  return {overpass, accidents, reverse, census, geocode, places, build, flow, Heap, mesh2};
 })();

@@ -222,6 +222,7 @@ function riskDiff(a, b) {
 function render() {
   $('mWalk').setAttribute('aria-pressed', S.mode === 'walk'); $('mBike').setAttribute('aria-pressed', S.mode === 'bike');
   $('depBtn').textContent = '出発 ' + depL(); $('dep').value = S.dep; document.querySelectorAll('[data-t]').forEach(b => b.setAttribute('aria-pressed', b.dataset.t === S.dep));
+  syncInputs();
   const navi = S.screen === 'navi'; $('top').hidden = navi; $('step').hidden = !navi;
   sheet.classList.remove('min');
   let h = '';
@@ -321,7 +322,6 @@ function startNavi(goal) {
 function stopWatch() { if (watchId != null) { navigator.geolocation.clearWatch(watchId); watchId = null; } S.gps = null; }
 function focusStep() { const p = S.gps || (() => { const n = NODES[cache.steps[S.step].node]; return {la: n.la, lo: n.lo}; })(); map.setView([p.la, p.lo], Math.max(map.getZoom(), 17), {animate: !reduced()}); }
 function on(id, f) { const el = $(id); if (el) el.onclick = f; }
-function setSearchFor(w) { S.searchFor = w; q.placeholder = w === 'start' ? '出発地を住所や施設名で検索' : '目的地を住所や施設名で検索'; }
 function bindSheet() {
   on('goRoute', () => go('route')); on('back', () => go('place'));
   on('goGoal', () => { S.target = null; S.screen = 'goal'; compute(); render(); });
@@ -330,7 +330,7 @@ function bindSheet() {
   on('useHere', () => useHere(false));
   on('toggleDetail', () => { S.detail = !S.detail; render(); });
   on('swap', () => { [S.start, S.dest] = [S.dest, S.start]; go(S.screen === 'route' ? 'route' : 'place'); });
-  body.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { setSearchFor(b.dataset.set); q.value = ''; q.focus(); showSugg([]); });
+  body.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { setSearchFor(b.dataset.set); active.value = ''; active.focus(); showSugg([]); });
   on('pDest', () => { S.dest = S.pick; S.pick = null; go('place'); });
   on('pStart', () => { S.start = S.pick; S.pick = null; go('place'); });
   on('pCancel', () => { S.pick = null; S.screen = 'place'; render(); });
@@ -341,30 +341,43 @@ function bindSheet() {
   on('endNavi', () => { stopWatch(); S.screen = 'route'; render(); fitRoute(cache.safe); });
   const wh = $('whyHaz'); if (wh) wh.onclick = () => openSpot(cache.steps[S.step].haz);
 }
-// 検索（国土地理院の住所検索）
-const q = $('q'), sugg = $('sugg'); let timer = null, seq = 0, lastList = [];
+// 検索（国土地理院の住所検索＋施設名はPhoton/OpenStreetMap）
+const q = $('q'), qs = $('qs'), sugg = $('sugg'); let timer = null, seq = 0, lastList = [], active = q;
+async function search(t) {
+  const near = S.start || S.dest;
+  const [a, b] = await Promise.all([Engine.geocode(t).catch(() => []), Engine.places(t, near).catch(() => [])]);
+  const seen = new Set(), out = [];
+  b.concat(a).forEach(p => { const k = p.name; if (!seen.has(k)) { seen.add(k); out.push(p); } });
+  return out.slice(0, 20);
+}
 function showSugg(list) {
-  lastList = list; const t = q.value.trim(); $('qclear').hidden = !t;
-  let h = S.searchFor === 'start' ? '<div class="forstart">出発地を選んでいます</div>' : '';
-  if (S.searchFor === 'start' && navigator.geolocation) h += '<button data-here="1"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>現在地</span></button>';
-  h += list.length ? list.map((p, i) => '<button data-p="' + i + '"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg><span>' + esc(p.name) + '</span></button>').join('') : (t.length >= 2 ? '<button disabled>見つかりません。地図をタップしても選べます</button>' : '<button disabled>住所や施設名を2文字以上入れてください</button>');
+  lastList = list; const t = active.value.trim(); $('qclear').hidden = !q.value.trim();
+  const forStart = active === qs;
+  let h = forStart ? '<div class="forstart">出発地を選んでいます</div>' : '<div class="forstart">目的地を選んでいます</div>';
+  if (forStart && navigator.geolocation) h += '<button data-here="1"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3"/></svg><span>現在地</span></button>';
+  h += list.length ? list.map((p, i) => '<button data-p="' + i + '"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 21s-7-7-7-12a7 7 0 0 1 14 0c0 5-7 12-7 12z"/><circle cx="12" cy="9" r="2.5"/></svg><span>' + esc(p.name) + (p.sub ? ' <small>' + esc(p.sub) + '</small>' : '') + '</span></button>').join('') : (t.length >= 2 ? '<button disabled>見つかりません。地図をタップしても選べます</button>' : '<button disabled>住所や地名を2文字以上入れてください（例：沼津市大岡、沼津駅）</button>');
   sugg.innerHTML = h; sugg.hidden = false;
   sugg.querySelectorAll('[data-p]').forEach(b => b.onclick = () => choose(lastList[+b.dataset.p]));
-  const here = sugg.querySelector('[data-here]'); if (here) here.onclick = () => navigator.geolocation.getCurrentPosition(pos => choose({la: pos.coords.latitude, lo: pos.coords.longitude, name: '現在地'}), () => { sugg.innerHTML = '<button disabled>現在地を取得できませんでした。位置情報の許可を確かめてください</button>'; }, {enableHighAccuracy: true, timeout: 10000});
+  const here = sugg.querySelector('[data-here]'); if (here) here.onclick = () => useHere(false);
 }
 function choose(p) {
-  const pt = {la: p.la, lo: p.lo, name: p.name.replace(/^(.{0,40}).*$/, '$1')};
-  if (S.searchFor === 'start') S.start = pt; else S.dest = pt;
-  setSearchFor('dest'); q.value = ''; sugg.hidden = true; $('qclear').hidden = true; q.blur(); S.error = null; go('place');
+  const pt = {la: p.la, lo: p.lo, name: p.name.slice(0, 40)};
+  if (active === qs) S.start = pt; else S.dest = pt;
+  q.value = ''; qs.value = ''; sugg.hidden = true; $('qclear').hidden = true; active.blur(); S.error = null; syncInputs(); go('place');
 }
-q.addEventListener('focus', () => showSugg(lastList));
-q.addEventListener('input', () => {
-  clearTimeout(timer); const t = q.value.trim(); $('qclear').hidden = !t;
-  if (t.length < 2) { showSugg([]); return; }
-  timer = setTimeout(async () => { const my = ++seq; try { const res = await Engine.geocode(t); if (my === seq) showSugg(res); } catch (e) { if (my === seq) { sugg.innerHTML = '<button disabled>住所検索につながりませんでした</button>'; sugg.hidden = false; } } }, 350);
+function syncInputs() { qs.placeholder = '出発地：' + (S.start ? S.start.name : '未設定（住所・地名で検索）'); q.placeholder = S.dest ? '目的地：' + S.dest.name : '目的地を住所や地名で検索'; }
+function setSearchFor(w) { S.searchFor = w; active = w === 'start' ? qs : q; }
+[q, qs].forEach(inp => {
+  inp.addEventListener('focus', () => { active = inp; S.searchFor = inp === qs ? 'start' : 'dest'; showSugg(inp.value.trim().length >= 2 ? lastList : []); });
+  inp.addEventListener('input', () => {
+    active = inp; clearTimeout(timer); const t = inp.value.trim(); $('qclear').hidden = !q.value.trim();
+    if (t.length < 2) { showSugg([]); return; }
+    timer = setTimeout(async () => { const my = ++seq; try { const res = await search(t); if (my === seq) showSugg(res); } catch (e) { if (my === seq) { sugg.innerHTML = '<button disabled>検索につながりませんでした</button>'; sugg.hidden = false; } } }, 350);
+  });
+  inp.addEventListener('keydown', e => { if (e.key === 'Escape') { sugg.hidden = true; inp.blur(); } if (e.key === 'Enter') { const b = sugg.querySelector('[data-p]'); if (b) b.click(); } });
 });
-q.addEventListener('keydown', e => { if (e.key === 'Escape') { sugg.hidden = true; q.blur(); } if (e.key === 'Enter') { const b = sugg.querySelector('[data-p]'); if (b) b.click(); } });
-$('qclear').onclick = () => { q.value = ''; showSugg([]); q.focus(); };
+$('qclear').onclick = () => { q.value = ''; active = q; showSugg([]); q.focus(); };
+$('qsHere').onclick = () => useHere(false);
 document.addEventListener('pointerdown', e => { if (!e.target.closest('.top') && !e.target.closest('[data-set]')) { sugg.hidden = true; if (S.searchFor === 'start' && !e.target.closest('#map')) setSearchFor('dest'); } });
 function refresh() { compute(); if (S.screen === 'navi') { stopWatch(); S.screen = 'route'; } render(); if (S.screen === 'route' && cache.safe) fitRoute(cache.safe); }
 $('mWalk').onclick = () => { S.mode = 'walk'; S.target = null; if (G && S.sid != null) { S.sid = nearestNode(S.start.la, S.start.lo, 400); S.did = nearestNode(S.dest.la, S.dest.lo, 400); } refresh(); };
