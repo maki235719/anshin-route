@@ -204,7 +204,7 @@ const body = $('body'), sheet = $('sheet');
 const modeL = () => S.mode === 'bike' ? '自転車' : '徒歩';
 const depL = () => S.dep + (isNight() ? '（夜）' : '');
 const NOTE = '<div class="note">実際の道路と事故データで計算した試作です。街灯と人通りは推定値で、安全を保証するものではありません。</div>';
-function whereRows() { return '<div class="where"><span>出発地</span><b>' + esc(S.start ? S.start.name : '未設定') + '</b><button data-set="start">変更</button><span>目的地</span><b>' + esc(S.dest ? S.dest.name : '未設定') + '</b><button data-set="dest">変更</button></div>' + (S.start && S.dest ? '<button class="link" id="swap">出発地と目的地を入れ替える</button>' : ''); }
+function whereRows() { return '<div class="where"><span>出発地</span><b>' + esc(S.start ? S.start.name : '未設定') + '</b><button data-set="start">変更</button>' + (navigator.geolocation && !(S.start && S.start.name === '現在地') ? '<span></span><b></b><button id="useHere">現在地にする</button>' : '') + '<span>目的地</span><b>' + esc(S.dest ? S.dest.name : '未設定') + '</b><button data-set="dest">変更</button></div>' + (S.start && S.dest ? '<button class="link" id="swap">出発地と目的地を入れ替える</button>' : ''); }
 function bars(r) {
   const list = CRIT.filter(c => wOf(c.k) > 0 && !(c.k === 'light' && !isNight())).sort((a, b) => wOf(b.k) - wOf(a.k));
   return '<div class="bars">' + list.map(c => { const x = r.avg[c.k], rl = r.real[c.k]; const tag = c.k === 'traffic' ? '推定' : c.k === 'light' ? (rl > .5 ? '' : '推定') : (rl >= .95 ? '' : '実データ' + Math.round(rl * 100) + '%・残りは推定'); return '<div class="bar' + (x < .5 ? ' w' : '') + '"><span>' + c.label + '</span><i><u style="width:' + Math.round(x * 100) + '%"></u></i><b>' + word(x) + '</b>' + (tag ? '<em>' + tag + '</em>' : '') + '</div>'; }).join('') + '</div>';
@@ -228,7 +228,7 @@ function render() {
   if (S.screen === 'loading') h = '<h2>ルートを準備しています</h2><div class="loadsteps">' + loadMsg.filter(Boolean).map((t, i, a) => '<div' + (i === a.length - 1 ? ' class="on"' : '') + '>' + esc(t) + '</div>').join('') + '</div><div class="sub" style="font-size:12px">初めての場所では、道路データの取得に数十秒かかることがあります。</div>';
   if (S.screen === 'place') {
     h = (S.dest ? '<h2>' + esc(S.dest.name) + '</h2><div class="sub">' + modeL() + '・' + depL() + '出発</div>' : '<h2>どこへ行きますか？</h2><div class="sub">上で住所や施設名を検索するか、地図をタップしてください。</div>')
-      + (S.error ? '<div class="warnbox">' + esc(S.error) + '</div>' : '') + whereRows()
+      + (S.error ? '<div class="warnbox">' + esc(S.error) + '</div>' : '') + (S.hereMsg ? '<div class="sub">' + esc(S.hereMsg) + '</div>' : '') + whereRows()
       + (S.start && S.dest ? '<button class="btn" id="goRoute">安全なルートを出す</button>' : '') + '<div class="sub" style="font-size:12px">地図をタップしても、出発地や目的地にできます。</div><button class="link" id="openData">使っているデータについて</button>' + NOTE;
   }
   if (S.screen === 'pick') h = '<h2>' + esc(S.pick.name) + '</h2><div class="sub">地図で選んだ地点です。</div><div class="row2"><button class="btn" id="pDest">目的地にする</button><button class="btn2" id="pStart">ここから出発</button></div><button class="link" id="pCancel">やめる</button>';
@@ -327,6 +327,7 @@ function bindSheet() {
   on('goGoal', () => { S.target = null; S.screen = 'goal'; compute(); render(); });
   on('goNavi', () => startNavi(false)); on('goNaviGoal', () => startNavi(true));
   on('openCrit', openCrit); on('openData', openData);
+  on('useHere', () => useHere(false));
   on('toggleDetail', () => { S.detail = !S.detail; render(); });
   on('swap', () => { [S.start, S.dest] = [S.dest, S.start]; go(S.screen === 'route' ? 'route' : 'place'); });
   body.querySelectorAll('[data-set]').forEach(b => b.onclick = () => { setSearchFor(b.dataset.set); q.value = ''; q.focus(); showSugg([]); });
@@ -406,6 +407,16 @@ function openSpot(h) {
   if (h.night) f.push('夜の事故が' + h.night + '件あります'); if (h.dead) f.push('亡くなった方が出た事故が' + h.dead + '件あります'); if (h.sepnone) f.push('歩道と車道の区分がない場所での事故が' + h.sepnone + '件あります');
   openModal('事故の多い交差点', '<span class="badge">事故の多い交差点</span><h1>' + esc(h.name) + '</h1><p class="sub">' + (h.named ? '交差点名はOpenStreetMapの信号の名前です。' : '近くの道の名前で表しています。') + '</p><div class="panel"><h3>データからわかること</h3><ul>' + f.map(t => '<li>' + esc(t) + '</li>').join('') + '</ul></div><table><tbody><tr><th scope="row" style="width:34%;font-weight:500">事故の種類</th><td>' + esc(types) + '</td></tr><tr><th scope="row" style="font-weight:500">年ごと</th><td>' + esc(yrs) + '</td></tr></tbody></table><div class="panel"><h3>データの出どころ</h3><p class="sub">警察庁 交通事故統計オープンデータ（2023〜2025年）。交差点から30m以内の交差点事故を、この交差点の件数として数えています。物損事故は含みません。</p></div>');
 }
-render(); fitLL([[S.start.la, S.start.lo], [S.dest.la, S.dest.lo]]);
+function useHere(auto) {
+  if (!navigator.geolocation) return;
+  if (!auto) { S.error = null; S.hereMsg = '現在地を取得しています…'; render(); }
+  navigator.geolocation.getCurrentPosition(pos => {
+    S.start = {la: pos.coords.latitude, lo: pos.coords.longitude, name: '現在地'}; S.hereMsg = null;
+    if (S.dest && hav(S.start, S.dest) > 20000) S.dest = null;
+    if (S.screen === 'route' || S.screen === 'goal') { go('route'); return; }
+    if (S.screen === 'place') { render(); fitLL([S.start, S.dest].filter(Boolean).map(p => [p.la, p.lo])); }
+  }, () => { S.hereMsg = null; if (!auto) { S.error = '現在地を取得できませんでした。ブラウザの位置情報の許可を確かめてください。'; } render(); }, {enableHighAccuracy: true, timeout: 12000, maximumAge: 60000});
+}
+render(); fitLL([[S.start.la, S.start.lo], [S.dest.la, S.dest.lo]]); useHere(true);
 window.__anshin = {S, route, buildSteps, get G() { return G; }, computeRoute, cache};
 }
